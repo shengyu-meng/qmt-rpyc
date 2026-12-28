@@ -1,6 +1,6 @@
 # 常用查询示例
 
-先完成[连接检查](../README.md#检查连接)。以下示例只读取数据，Python 代码均可独立运行，默认使用与命令行相同的连接配置。
+先完成[连接检查](../README.md#检查连接)。除明确标注的补数外，以下示例只读取数据。Python 代码均可独立运行，默认使用与命令行相同的连接配置。
 
 ## 查找接口
 
@@ -55,7 +55,46 @@ with QmtClient.connect_profile() as client:
 }
 ```
 
-若数据缺失，先确认完整 QMT 已有对应区间的数据。`refresh=True` 会重新向来源查询。BigQMT 的兼容下载任务即使返回 `completed`，也不能证明数据完整。复权和日期窗口规则见[持久数据读取](api/contract.md#持久数据读取)。
+若只需重新查询终端，使用 `refresh=True`。复权和日期窗口规则见[持久数据读取](api/contract.md#持久数据读取)。
+
+## 补取一个交易日的日线
+
+此操作可能向大 QMT 提交历史数据下载。先确认客户端、服务端与终端中运行的策略均来自本分支，核对目标交易日已收盘，标的在当日有可用行情。普通行情查询保持只读。
+
+```python
+from datetime import date
+from qmt_rpyc import QmtClient
+
+with QmtClient.connect_profile() as client:
+    bar = client.downloads.ensure_daily_bar(
+        "510300.SH", date(2026, 6, 30), timeout=90, poll_interval=2
+    )
+    print(bar.trade_date, bar.close, bar.volume)
+```
+
+`ensure_daily_bar` 先回源读取指定交易日的未复权日 K，禁用填充。已有合格数据时直接返回。若源端无记录，最多提交一次下载。之后只轮询任务与行情，核对日期、开高低收、成交量和金额。超时不会取消任务。缺行也可能来自休市、停牌、未挂牌或权限限制。核验通过只说明该日有可读记录，不保证盘后结算已经完成。
+
+## 按区间提交日线下载
+
+以下例子显式提交一个下载任务，即使本地已有数据也会请求。请按需要选择一种调用方式，避免重复提交。
+
+```python
+from datetime import date
+from qmt_rpyc import QmtClient
+
+with QmtClient.connect_profile() as client:
+    code = "510300.SH"
+    start, end = date(2026, 6, 29), date(2026, 6, 30)
+    ref = client.downloads.start_history(code, "1d", start, end)
+    print(ref.task_id)
+    client.downloads.handle(ref).require_completed(timeout=90)
+    series = client.market.get_daily_bars(
+        [code], start=start, end=end, refresh=True, fill_data=False
+    ).require_all()[code]
+    print([bar.trade_date for bar in series.rows])
+```
+
+任务完成表示大 QMT 已确认接收请求，写入行情可能还有延迟。请按交易日历核对实际返回的日期，缺数据时只重读行情。若任务状态不明，保留任务号，使用 `client.downloads.get_task(ref.task_id)` 查询，勿自动重发。旧版桥接策略不支持这一功能，需要重新生成并加载一次。
 
 ## 查询最近到期的期权链
 

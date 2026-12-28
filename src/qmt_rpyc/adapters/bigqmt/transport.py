@@ -115,7 +115,7 @@ class PipeTransport:
                 raise
 
     def request(self, operation, arguments, timeout=None):
-        mutation = operation in ('trade_submit', 'trade_cancel')
+        mutation = operation in ('trade_submit', 'trade_cancel', 'history_daily')
         if timeout is not None:
             _validate_timeout(timeout)
         wait = self.timeout if timeout is None else min(timeout, self.timeout)

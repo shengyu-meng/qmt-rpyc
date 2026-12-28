@@ -4,6 +4,10 @@
 
 [安装](#安装) · [使用](#使用) · [架构设计与实现](#架构设计与实现) · [English](README.en.md) · [最新正式版](https://github.com/realqiyan/qmt-rpyc/releases/latest) · [MIT](LICENSE)
 
+### 从本分支使用日线补数
+
+本分支支持[补取并核验指定交易日](docs/usage.md#补取一个交易日的日线)。请在独立环境中从当前源码安装服务端 `python -m pip install ".[server]"`，并用同一环境的 `qmt-rpyc-server qmt generate --output bigqmt_strategy.py` 生成 GBK 策略。客户端使用本分支的 `python -m pip install .`。已有服务配置可沿用，升级时一并替换策略并重启服务。下方托管安装和自动更新使用上游发布包，会覆盖本分支的改动。
+
 ## 安装
 
 两端都需要 Python 3.9+、venv 和 pip。首次部署先装服务端，再装客户端。已有服务可直接[安装客户端](#客户端)，已有连接配置可跳到[检查连接](#检查连接)。

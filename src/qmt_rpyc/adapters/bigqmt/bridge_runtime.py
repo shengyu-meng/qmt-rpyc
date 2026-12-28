@@ -5,6 +5,8 @@ calls execute on the thread that created StrategyRuntime, never an I/O worker.
 """
 import math
 import logging
+import re
+import time
 from datetime import datetime
 import threading
 
@@ -18,6 +20,7 @@ ARGUMENTS = {
     'ping': (), 'ticks': ('selectors',), 'instrument': ('code',), 'option_detail': ('code',),
     'option_codes': ('underlying',), 'option_map': (), 'index_members': ('index',),
     'dividends': ('code',), 'trading_dates': ('market', 'start', 'end', 'count'),
+    'history_daily': ('code', 'start', 'end'),
     'daily_bars': ('codes', 'start', 'end', 'count', 'adjustment', 'fill_data'),
     'financials': ('code', 'fields', 'start', 'end', 'date_basis'),
     'option_details': ('codes',), 'index_weights': ('index', 'codes'),
@@ -26,6 +29,12 @@ ARGUMENTS = {
     'trade_submit': ('account', 'instrument', 'side', 'quantity', 'pricing', 'price', 'strategy_name', 'marker'),
     'trade_cancel': ('account', 'target'),
 }
+
+
+def validate_history_code(code):
+    """One qualified instrument. Do not accept paths, selectors or lists."""
+    if type(code) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}\.[A-Za-z]{2,8}', code):
+        raise ValueError('history requires a single instrument with market suffix')
 
 
 def plain(value):
@@ -85,6 +94,22 @@ class StrategyRuntime:
         if not callable(method):
             raise NotImplementedError('required strategy method is absent')
         return method(*args, **kwargs)
+
+    def _history_daily(self, code, start, end):
+        validate_history_code(code)
+        if start and end and start > end:
+            raise ValueError('reversed history window')
+        native = self.global_api.get('download_history_data')
+        if not callable(native):
+            raise NotImplementedError('history downloader is unavailable in this strategy')
+        deadline = getattr(self, 'request_deadline', None)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise ValueError('deadline expired before history submission')
+        # Deployed BigQMT acknowledges an accepted request with True. The
+        # terminal may still be writing bars when this call returns.
+        if native(code, '1d', start, end) is not True:
+            raise RuntimeError('BigQMT did not acknowledge the history request')
+        return True
 
     def _ticks(self, selectors):
         source = self._context('get_full_tick', selectors)
@@ -164,6 +189,8 @@ class StrategyRuntime:
             raise ValueError('invalid count')
         if operation == 'ping':
             return {'runtime': 'bigqmt', 'read_only': False}
+        if operation == 'history_daily':
+            return self._history_daily(args['code'], args['start'], args['end'])
         if operation.startswith('trade_'):
             return plain(self.trading.execute(operation, args, getattr(self, 'request_deadline', None)))
         if operation == 'debug':

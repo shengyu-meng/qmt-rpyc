@@ -26,8 +26,7 @@ class DownloadService:
         return TaskRef(task_id, kind)
 
     def start_history(self, request: HistoryDownloadRequest) -> TaskRef:
-        # Contract accepts aware instants; the provider validates its precision
-        # synchronously before a task can be accepted.
+        # Reject invalid provider-specific input before creating a task.
         self.provider.validate_history(request)
         return self._submit(self.provider.history, 'HISTORY', request)
 

@@ -3,7 +3,7 @@ from qmt_rpyc.adapters.interfaces import Providers
 from qmt_rpyc.contracts.operations import OPERATIONS
 from qmt_rpyc.contracts.system import Capabilities, Capability
 
-from .downloads import COMPATIBILITY_DOWNLOAD_REASON, DownloadAdapter
+from .downloads import COMPATIBILITY_DOWNLOAD_REASON, HISTORY_DOWNLOAD_REASON, DownloadAdapter
 from .financials import FinancialsAdapter
 from .instruments import InstrumentsAdapter
 from .market import MarketAdapter
@@ -25,10 +25,15 @@ def create_providers(connection=None, workers=8, environment=None):
     reader = StrategyReader(connection.transport)
     operations = {}
     for name in OPERATIONS:
-        reason = COMPATIBILITY_DOWNLOAD_REASON if name.startswith('downloads.start_') else None
+        reason = None
+        if name == 'downloads.start_history':
+            reason = HISTORY_DOWNLOAD_REASON
+        elif name in ('downloads.start_financials', 'downloads.start_index_weights'):
+            reason = COMPATIBILITY_DOWNLOAD_REASON
         operations[name] = Capability(True, 'bigqmt', reason)
     options = OptionsAdapter(reader, workers)
     connection.discovery_cache = options.cache
     return Providers(MarketAdapter(reader, workers), ReferenceAdapter(reader),
         InstrumentsAdapter(reader, workers, options=options), options,
-        FinancialsAdapter(reader, workers), TradingAdapter(connection.transport), DownloadAdapter(), Capabilities(operations))
+        FinancialsAdapter(reader, workers), TradingAdapter(connection.transport),
+        DownloadAdapter(connection.transport), Capabilities(operations))

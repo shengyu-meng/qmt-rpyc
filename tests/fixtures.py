@@ -250,6 +250,13 @@ def service():
     import threading
     context = SyntheticQmtContext()
     api, orders = make_trading_api("ACC1")
+    context.history_calls = []
+
+    def download_history_data(code, period, start, end):
+        context.history_calls.append((code, period, start, end))
+        return True
+
+    api['download_history_data'] = download_history_data
     runtime = StrategyRuntime(context, api)
     bridge = BridgeQueue(runtime)
     pump_lock = threading.Lock()

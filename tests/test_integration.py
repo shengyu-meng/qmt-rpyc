@@ -87,3 +87,46 @@ def test_draining_server_returns_typed_qmt_error_not_outcome_unknown(mock_server
         assert write_exc.value.error.error_type == 'SERVER_DRAINING'
         assert write_exc.value.error.phase == 'pre_execution'
         assert write_exc.value.error.outcome == 'not_executed'
+
+
+@pytest.mark.parametrize("already_present", [True, False])
+def test_daily_gap_repair_reads_exact_date_and_never_resubmits(
+        mock_server, service, monkeypatch, already_present):
+    from tests.fixtures import _make_bar_frame
+
+    ctx = service._synthetic_context
+    code = '90001234.SZO'
+    reads = []
+
+    def get(fields, codes, period, start, end, count, adjustment, fill_data, subscribe):
+        reads.append((codes, period, start, end, adjustment, fill_data, subscribe))
+        # Even after the native function returned True, the first read remains empty.
+        ready = already_present or (ctx.history_calls and len(reads) >= 3)
+        return {code: _make_bar_frame(['20260917'] if ready else [])}
+
+    monkeypatch.setattr(ctx, 'get_market_data_ex', get)
+    with QmtClient.connect('127.0.0.1', port=mock_server.port) as client:
+        capabilities = client.capabilities().operations
+        assert capabilities['downloads.start_history'].reason != capabilities['downloads.start_financials'].reason
+        bar = client.downloads.ensure_daily_bar(code, date(2026, 9, 17), timeout=5, poll_interval=.01)
+        assert bar.trade_date == date(2026, 9, 17) and bar.close == 10.2
+    assert reads == [([code], '1d', '20260917', '20260917', 'none', False, False)] * (1 if already_present else 3)
+    assert ctx.history_calls == ([] if already_present else [(code, '1d', '20260917', '20260917')])
+    assert not service._synthetic_orders
+
+
+@pytest.mark.parametrize("mode", ["missing", "rejected", "exception"])
+def test_no_silent_history_success_on_unavailable_native(mock_server, service, monkeypatch, mode):
+    from unittest.mock import Mock
+
+    api = service._synthetic_api
+    native = Mock(side_effect=RuntimeError("test") if mode == "exception" else None, return_value=False)
+    if mode == "missing":
+        monkeypatch.delitem(api, 'download_history_data')
+    else:
+        monkeypatch.setitem(api, 'download_history_data', native)
+    with QmtClient.connect('127.0.0.1', port=mock_server.port) as client:
+        ref = client.downloads.start_history("600000.SH", "1d", date(2026, 9, 17), date(2026, 9, 18))
+        status = client.downloads.handle(ref).wait(timeout=5, poll_interval=.01)
+        assert status.status == 'failed' and status.error.outcome == 'unknown'
+    assert native.call_count == (0 if mode == 'missing' else 1)

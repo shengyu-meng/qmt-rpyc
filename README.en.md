@@ -4,6 +4,10 @@ Use Python or the command line on macOS, Linux, or Windows to access full QMT (B
 
 [Install](#install) · [Usage](#usage) · [Architecture and implementation](#architecture-and-implementation) · [中文](README.md) · [Latest release](https://github.com/realqiyan/qmt-rpyc/releases/latest) · [MIT](LICENSE)
 
+### Daily history backfill in this branch
+
+Use an isolated environment in this checkout. Install the server with `python -m pip install ".[server]"` and generate the matching GBK strategy with `qmt-rpyc-server qmt generate --output bigqmt_strategy.py`. Install the client from the same revision with `python -m pip install .`. Replace the strategy and restart the service together. The managed installer and updater below use upstream releases. See the [daily backfill example](docs/usage.md#补取一个交易日的日线).
+
 ## Install
 
 Both machines need Python 3.9+ with venv and pip. Set up the server first. If the server is running, go straight to the [client](#client). If you already have a connection profile, [check the connection](#check-the-connection).

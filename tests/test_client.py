@@ -175,3 +175,56 @@ def test_download_wait_timeout_does_not_cancel_or_restart(monkeypatch):
     with pytest.raises(TimeoutError):
         value.downloads.handle(TaskRef("task", "HISTORY")).wait(timeout=1)
     assert [call["operation"] for call in value._conn.root.calls] == ["downloads.get_task"]
+
+
+def test_gap_timeout_only_repeats_source_reads(monkeypatch):
+    from qmt_rpyc.client import downloads
+
+    at = datetime(2026, 9, 24, tzinfo=timezone.utc)
+    clock = [0.]
+    monkeypatch.setattr(downloads, 'time', SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))
+
+    def reply(request):
+        if request['operation'] == 'downloads.start_history':
+            return TaskRef('once', 'HISTORY')
+        if request['operation'] == 'downloads.get_task':
+            return DownloadStatus('once', 'HISTORY', 'completed', at, at, None, None)
+        return BatchResult((Success('510300.SH', DailyBarSeries((), 'none')),))
+
+    value = client(reply)
+    with pytest.raises(TimeoutError, match='once'):
+        value.downloads.ensure_daily_bar('510300.SH', date(2026, 9, 17), timeout=2)
+    assert [r['operation'] for r in value._conn.root.calls] == [
+        'market.get_daily_bars', 'downloads.start_history', 'downloads.get_task',
+        'market.get_daily_bars', 'market.get_daily_bars']
+    assert all(c['payload']['refresh'] and not c['payload']['fill_data']
+               for c in value._conn.root.calls if c['operation'] == 'market.get_daily_bars')
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'timeout': 0}, {'poll_interval': float('nan')}, {'timeout': True}, {'poll_interval': -1},
+])
+def test_bad_wait_options_cannot_trigger_submission(kwargs):
+    value = client(lambda request: pytest.fail('unexpected request'))
+    with pytest.raises(ValueError):
+        value.downloads.ensure_daily_bar('510300.SH', date(2026, 9, 17), **kwargs)
+
+
+def test_gap_check_never_treats_a_read_error_as_absence():
+    from qmt_rpyc.contracts.errors import BatchIncompleteError
+
+    value = client(lambda request: BatchResult((Failure('510300.SH', ItemError('SOURCE_ERROR', 'read failed')),)))
+    with pytest.raises(BatchIncompleteError):
+        value.downloads.ensure_daily_bar('510300.SH', date(2026, 9, 17))
+    assert [r['operation'] for r in value._conn.root.calls] == ['market.get_daily_bars']
+
+
+def test_gap_check_does_not_accept_a_placeholder_price():
+    from qmt_rpyc.contracts.market import DailyBar
+    day = date(2026, 9, 17)
+    bad = DailyBar(day, None, None, None, None, None, 1., 0, 0., 0, 1, 0.)
+    value = client(lambda request: BatchResult((Success('510300.SH', DailyBarSeries((bad,), 'none')),)))
+    with pytest.raises(ProtocolError):
+        value.downloads.ensure_daily_bar('510300.SH', day)
+    assert [r['operation'] for r in value._conn.root.calls] == ['market.get_daily_bars']
